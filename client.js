@@ -1,36 +1,75 @@
 import { Socket } from 'net';
-import fs from "fs";
-// const fs = require('fs');
+import fs from 'fs';
+import path from 'path';
 
-// const watchDir = './watch';
-const watchDir = process.env.npm_config_client;
+const watchDir = process.argv[2] || './sync';
+console.log(`Client watching: ${watchDir}`);
+
+if (!watchDir) {
+  console.error('FATAL: No watch directory provided!');
+  process.exit(1);
+}
 
 const socket = new Socket();
-try{fs.watch(watchDir, (event, filename) => {
-  // This triggers INDEPENDENTLY when files change
-    socket.write(`[FILE_EVENT] ${filename} ${event}\n`);
-  });}
-  catch (err){
-    console.log(`error in CLIENT fs ${err}`)
-  } 
+let heartbeatInterval = null;
+let isConnected = false;
 
+// Start socket connection FIRST
 socket.connect(3000, '127.0.0.1', () => {
-  console.log('Connected to server');
+  // socket event listener
+  console.log('✅ Connected to server');
+  isConnected = true;
+
+  // Only START watcher AFTER socket connects
+  const watcher = fs.watch(watchDir, { persistent: true, recursive: true }, (event, filename) => {
+    if (filename && isConnected && socket.writable) {
+      const fullPath = path.join(watchDir, filename);
+      if (event === 'rename') {
+        console.log(`[${new Date().toISOString()}] ${fullPath} was added or deleted`);
+      } else if (event === 'change') {
+        console.log(`[${new Date().toISOString()}] ${fullPath} was modified`);
+      }
+      socket.write(`[FILE_EVENT] ${filename} ${event}\n`);
+    }
+  });
+
+  watcher.on('error', (err) => {
+    console.error('❌ Watcher error:', err.message);
+  });
+
+  // Only START heartbeat AFTER socket connects
+  // heartbeatInterval = setInterval(() => {
+  //   if (isConnected && socket.writable) {
+  //     const timestamp = Date.now();
+  //     const heartbeatMsg = `[HEARTBEAT] ${timestamp}\n`;
+  //     socket.write(heartbeatMsg);
+  //     console.log(`💓 Heartbeat sent: ${new Date().toISOString().slice(11, 19)}`);
+  //   }
+  // }, 1750);
 });
 
+// data event listener
 socket.on('data', (data) => {
   console.log('Server:', data.toString());
 });
 
+// close event listener
 socket.on('close', () => {
-  console.log('Connection closed');
+  console.log('❌ Connection closed');
+  isConnected = false;
+  if (heartbeatInterval) clearInterval(heartbeatInterval);
 });
-console.log(`dir is ${watchDir} of type typeof${typeof watchDir }`)  
-// Send data anytime
-// socket.write('Hello from socket!\r\n');
 
-// Keep alive forever
+// error event listener
+socket.on('error', (err) => {
+  console.error('❌ Socket error:', err.message);
+  isConnected = false;
+  if (heartbeatInterval) clearInterval(heartbeatInterval);
+});
+
 process.on('SIGINT', () => {
+  console.log('\n🛑 Shutting down...');
+  if (heartbeatInterval) clearInterval(heartbeatInterval);
   socket.destroy();
-  process.exit();
+  process.exit(0);
 });

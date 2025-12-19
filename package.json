@@ -6,8 +6,7 @@
   "type":"module",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "start": "node server.js $npm_config_server & sleep 2 && node client.js $npm_config_client",
-    "dev" : "npm run start --server=dirA --client=dirB"
+    "start": "node server.js ./dirA & sleep 1 && node client.js ./dirB "
   },
   "author": "",
   "license": "ISC",

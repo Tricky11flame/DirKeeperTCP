@@ -1,0 +1,17 @@
+{
+  "name": "dirkeepertcp",
+  "version": "1.0.0",
+  "description": "questions  - TCP server - monitor director - generate alerts when changes happen - send those alerts to another system over the TCP - recieve alert from another machine - act on those alerts     - create & delete file",
+  "main": "script.js",
+  "type":"module",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "start": "node server.js $npm_config_server & sleep 2 && node client.js $npm_config_client",
+    "dev" : "npm run start --server=dirA --client=dirB"
+  },
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "concurrently": "^9.2.1"
+  }
+}

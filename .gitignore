@@ -140,6 +140,6 @@ vite.config.js.timestamp-*
 vite.config.ts.timestamp-*
 .vite/
 
-./dirA
-./dirB
-./fs-test
+dirA/
+dirB/
+fs-test/

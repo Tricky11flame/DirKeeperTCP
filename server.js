@@ -1,97 +1,91 @@
 import { createServer } from 'net';
 import fs from 'fs';
 import path from 'path';
+import { generateManifest } from './ops/manifest.js';
+import { action } from './ops/modify.js'; 
+import { detect } from './ops/modify.js';
 
-const watchDir = process.argv[2] || './watch';
-console.log(`Server watching: ${watchDir}`);
-console.log('DEBUG argv:', process.argv);
-console.log('DEBUG watchDir:', watchDir, 'type:', typeof watchDir);
+// const PORT = 3000;
+const syncDir = process.argv[2] || './server_storage';
+// const ip = process.argv[3] || '127.0.0.1';
+const port = process.argv[3] || '3000';
+const RECORD_SEPARATOR = '\x1e'; 
+const ignoreSet = new Set();
 
-if (!watchDir) {
-  console.error('FATAL: No watch directory provided!');
-  process.exit(1);
-}
+if (!fs.existsSync(syncDir)) fs.mkdirSync(syncDir, { recursive: true });
 
-if (!fs.existsSync(watchDir)) {
-  console.error(`FATAL: Directory does not exist: ${watchDir}`);
-  process.exit(1);
-}
+let clientSocket = null;
+const knownFiles = new Set();
+try { fs.readdirSync(syncDir).forEach(f => knownFiles.add(f)); } catch(e){}
+
+fs.watch(syncDir, { recursive: true }, (event, filename) => {
+    if (!filename || !clientSocket || ignoreSet.has(filename)) {
+        if(ignoreSet.has(filename)) setTimeout(() => ignoreSet.delete(filename), 500); 
+        return;
+    }
+
+    const eventData = detect(event, filename, knownFiles, syncDir);
+    if (eventData) {
+        let content = "";
+        if (eventData.action !== 'DELETED') {
+            try { content = fs.readFileSync(path.join(syncDir, filename), 'utf8'); } catch(e) { return; }
+        }
+        clientSocket.write(`${eventData.action}:${eventData.filename}\n${content}${RECORD_SEPARATOR}`);
+        console.log(`pushed to client: ${eventData.action} -> ${filename}`);
+    }
+});
 
 const server = createServer((socket) => {
-  console.log('✅ Client connected');
-  
-  let watcher = null;
-  let isConnected = true;
+  console.log('OK client connected');
+  clientSocket = socket;
 
-  try {
-    // Create watcher for THIS client connection
-    watcher = fs.watch(watchDir, { persistent: true, recursive: true }, (event, filename) => {
-      if (filename && isConnected && socket.writable) {
-        const fullPath = path.join(watchDir, filename);
-        
-        // ✅ Fixed: Use 'event' not 'eventType'
-        if (event === 'rename') {
-          console.log(`[${new Date().toISOString()}] ${fullPath} was added or deleted`);
-        } else if (event === 'change') {
-          console.log(`[${new Date().toISOString()}] ${fullPath} was modified`);
-        }
-        
-        socket.write(`[FILE_EVENT] ${filename} ${event}\n`);
-      }
-    });
+  const manifest = generateManifest(syncDir);
+  socket.write(`MANIFEST:${JSON.stringify(manifest)}${RECORD_SEPARATOR}`); 
 
-    watcher.on('error', (err) => {
-      console.error('❌ Watcher error:', err.message);
-    });
-
-  } catch (err) {
-    console.error('❌ Failed to create watcher:', err.message);
-    socket.write('Error: Could not watch directory\n');
-    socket.end();
-    return;
-  }
+  let buffer = "";
 
   socket.on('data', (data) => {
-    console.log('Client:', data.toString().trim());
-    // if (socket.writable) {
-    //   socket.write(`${data}\r\n`);
-    // }
-  });
+    buffer += data.toString();
 
-  socket.on('end', () => {
-    console.log('❌ Client disconnected');
-    isConnected = false;
-    if (watcher) {
-      watcher.close();
+    if (buffer.includes(RECORD_SEPARATOR)) {
+        const packets = buffer.split(RECORD_SEPARATOR);
+        buffer = packets.pop();
+
+        for (const packet of packets) {
+            if (!packet.trim()) continue;
+            if (packet.startsWith('REQUEST:')) {
+                const reqFile = packet.split(':')[1];
+                const filePath = path.join(syncDir, reqFile);
+                if (fs.existsSync(filePath)) {
+                    const content = fs.readFileSync(filePath, 'utf8');
+                    socket.write(`CREATED:${reqFile}\n${content}${RECORD_SEPARATOR}`);
+                    console.log(`served request: ${reqFile}`);
+                }
+                continue;
+            }
+            const firstLineEnd = packet.indexOf('\n');
+            if (firstLineEnd !== -1) {
+                const header = packet.substring(0, firstLineEnd); 
+                const content = packet.substring(firstLineEnd + 1);
+                const [cmd, filename] = header.split(':');
+                
+                if (cmd && filename) {
+                    ignoreSet.add(filename);
+                    action(syncDir, filename, cmd, content);
+                }
+            } else if (packet.startsWith('DELETED')) {
+                 const [cmd, filename] = packet.split(':');
+                 if (filename) {
+                     ignoreSet.add(filename);
+                     action(syncDir, filename, 'DELETED');
+                 }
+            }
+        }
     }
   });
 
-  socket.on('error', (err) => {
-    console.error('❌ Socket error:', err.message);
-    isConnected = false;
-    if (watcher) {
-      watcher.close();
-    }
-  });
+  socket.on('end', () => { console.log('!! client disconnected'); clientSocket = null; });
+  socket.on('error', (err) => console.log('!! connection error'));
 });
 
-server.listen(3000, '0.0.0.0', () => {
-  console.log('🖥️  Server listening on port 3000');
-});
-
-server.on('error', (err) => {
-  if (err.code === 'EADDRINUSE') {
-    console.error('❌ Port 3000 in use, trying 3001...');
-    server.listen(3001);
-  } else {
-    console.error('❌ Server error:', err);
-  }
-});
-
-process.on('SIGINT', () => {
-  console.log('\n🛑 Server shutting down...');
-  server.close(() => {
-    console.log('✅ Server closed');
-    process.exit(0);
-  });
-});
+server.listen(port, () => console.log(`OK server listening on ${port}`));

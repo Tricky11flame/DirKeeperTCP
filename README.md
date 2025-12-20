@@ -1,4 +1,4 @@
-questions 
+# questions 
 - TCP server
 - monitor director
 - generate alerts when changes happen
@@ -7,7 +7,13 @@ questions
 - act on those alerts
     - create & delete file
 
-Solution i come up with 
+# Solution i come up with 
 - TCP connection learn and run it forever
 - find how to be alerted on file changes 
 - best to way to communicate and compare those changes when recieved those changes from another pc  
+
+# RUN THIS PROGRAMME
+``` bash
+node server.js <port>
+node client.js <server_ip> <server_port>
+```
